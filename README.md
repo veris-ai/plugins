@@ -254,7 +254,16 @@ reads each service base URL from its `env_hint` variable.
 
 ## bench
 
-One skill, `add-your-agent`. It takes the agent in the current repository to a
+Two skills.
+
+`run-a-trial` turns a failed call, transcript or policy into a task on a Veris
+Bench bench, runs it against candidates under the callers, speech rates and
+background noise you choose, and brings back each call's grade, the grader's
+reasoning, the recording and the transcript. It builds each new task from the
+bench's closest existing task, so the task reaches real data in the bench's
+world.
+
+`add-your-agent` takes the agent in the current repository to a
 **Your image** candidate on a Veris Bench bench: it adds a small server the
 bench's simulated user talks to, points the agent at the bench's twins, writes
 the Dockerfile, builds and pushes the image, registers the candidate, and runs
@@ -279,6 +288,8 @@ Then, in the agent's repository:
 /bench:add-your-agent bench_...
 ```
 
+or, from anywhere, `/bench:run-a-trial bench_...`.
+
 Codex:
 
 ```
@@ -286,7 +297,7 @@ codex plugin marketplace add veris-ai/plugins
 codex plugin add bench@veris
 ```
 
-and `$bench:add-your-agent`. The skill runs Docker and calls the Veris Bench
+and `$bench:add-your-agent` or `$bench:run-a-trial`. `add-your-agent` runs Docker and calls the Veris Bench
 API, and Codex's default sandbox allows neither: start Codex with
 `codex -s danger-full-access`, or approve `docker`, `curl` and `jq` when it asks.
 
@@ -294,12 +305,19 @@ Any other agent, through the `skills` CLI:
 
 ```
 npx skills add veris-ai/plugins --skill add-your-agent
+npx skills add veris-ai/plugins --skill run-a-trial
 ```
+
+`run-a-trial` needs only `curl`, `jq` and the API key.
 
 What the skill does, step by step, is the
 [Add your agent](https://docs.veris.ai/add-your-agent) page.
 
 ### Versions
+
+0.2.0 — `run-a-trial`: write a task from a failed call by building on the
+bench's closest task, compare callers, speech rates and background noise in one
+trial, and collect grades, grader reasoning, recordings and transcripts.
 
 0.1.0 — `add-your-agent`: http or ws server around the agent (Python and Node
 patterns), twin addresses from `VERIS_DS_SERVICE_URLS`, a `linux/amd64` image
