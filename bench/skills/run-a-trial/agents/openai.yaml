@@ -1,0 +1,14 @@
+interface:
+  display_name: "Run a trial on Veris Bench"
+  short_description: "Turn a failed call into a task, run it under chosen callers, speeds and noise, and bring back grades, recordings and transcripts."
+  default_prompt: "$run-a-trial"
+policy:
+  allow_implicit_invocation: true
+dependencies:
+  tools:
+    - type: "cli"
+      value: "curl"
+      description: "Calls the Veris Bench API."
+    - type: "cli"
+      value: "jq"
+      description: "Builds request bodies and reads API responses."
