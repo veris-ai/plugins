@@ -243,12 +243,14 @@ With the `cascade` engine, each caller line (`speaker: "actor"`) in
 ```bash
 a=att_...
 curl -s "$BENCH_API/attempts/$a/artifacts/transcript.jsonl" -H "$AUTH" | jq -s '
-  {agent_turns: map(select(.speaker == "agent")) | length}
-  + (map(select(.speaker == "actor")) | {
-      cut_ins: map(select(.turn_kind == "cutin")) | length,
-      backchannels: map(select(.turn_kind == "backchannel")) | length,
-      stopped: map(select(.yield == "stopped")) | length,
-      kept_talking: map(select(.yield == "kept_talking")) | length})'
+  if .[0].detail then .[0] else
+    {agent_turns: map(select(.speaker == "agent")) | length}
+    + (map(select(.speaker == "actor")) | {
+        cut_ins: map(select(.turn_kind == "cutin")) | length,
+        backchannels: map(select(.turn_kind == "backchannel")) | length,
+        stopped: map(select(.yield == "stopped")) | length,
+        kept_talking: map(select(.yield == "kept_talking")) | length})
+  end'
 ```
 
 No `turn_kind` on any caller line means the call ran on another engine. The
