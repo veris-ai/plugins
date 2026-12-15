@@ -1,6 +1,6 @@
 interface:
   display_name: "Run a trial on Veris Bench"
-  short_description: "Turn a failed call into a task, run it under chosen callers, speeds and noise, and bring back grades, recordings and transcripts."
+  short_description: "Turn a failed call into a task, run it under chosen callers, turn-taking, speeds and noise, and bring back grades, recordings and transcripts."
   default_prompt: "$run-a-trial"
 policy:
   allow_implicit_invocation: true

@@ -36,7 +36,7 @@ curl -s "$BENCH_API/benches/$BENCH_ID/exams" -H "$AUTH" | jq '.items[] | {id, na
 curl -s "$BENCH_API/benches/$BENCH_ID/tasks?limit=200" -H "$AUTH" | jq -r '.items[] | "\(.id)  \(.name)"'
 # Callers, candidates, world
 curl -s "$BENCH_API/benches/$BENCH_ID/personas?limit=200" -H "$AUTH" \
-  | jq -r '.items[] | "\(.id)  \(.name)  rate=\(.style.speech_rate // "normal")"'
+  | jq -r '.items[] | "\(.id)  \(.name)  rate=\(.style.speech_rate // "normal")  turns=\(.style.voice_behavior // "default" | tostring)"'
 curl -s "$BENCH_API/benches/$BENCH_ID/candidates?limit=200" -H "$AUTH" | jq -r '.items[] | "\(.id)  \(.name)"'
 curl -s "$BENCH_API/benches/$BENCH_ID/worlds" -H "$AUTH" | jq '.items[] | {id, name, scope, services: [.services[].service]}'
 # Noise pool (null = none) and the noise library
@@ -107,8 +107,8 @@ jq -n --arg p "<short description of the failure>" '{prompt: $p}' \
 
 ## Personas
 
-A persona is how the caller sounds; who they are is in the task. To vary only
-the speed, copy a persona and set `style.speech_rate`: `very_slow`, `slow`,
+A persona is how the caller sounds and takes turns; who they are, with their
+`accent`, is in the task. To vary only the speed, copy a persona and set `style.speech_rate`: `very_slow`, `slow`,
 `fast` or `very_fast` (absent is normal).
 
 ```bash
@@ -117,6 +117,56 @@ curl -s "$BENCH_API/personas/pers_..." -H "$AUTH" \
          style: (.style + {speech_rate: "very_fast"})}' \
   | curl -s -X POST "$BENCH_API/benches/$BENCH_ID/personas" -H "$AUTH" \
       -H "Content-Type: application/json" -d @- | jq '{id, name, rate: .style.speech_rate, detail}'
+```
+
+For a new kind of caller (impatient, confused, chatty), copy the closest
+persona and rewrite `name`, `description` and the `style` wording fields
+(`descriptor`, `speaking_style`, `lexicon`, `structures`, `mechanics`, `avoid`,
+`transformations`). Keep the task's facts and requests out of it: a persona
+runs on every task.
+
+### Turn-taking
+
+`style.voice_behavior` sets how the caller takes turns. It needs the `cascade`
+caller engine (next section).
+
+| Field | Values | What the caller does |
+| --- | --- | --- |
+| `cut_ins` | `off`, `some`, `often` | Interrupts the agent mid-sentence, at most once per agent turn. |
+| `backchannels` | `off`, `some`, `often` | Says "mm-hm" while the agent talks, at most once per agent turn. |
+| `yielding` | `yields`, `decides`, `holds_floor` | When the agent talks over the caller: tends to stop, decides each time, or always keeps talking. |
+
+A level left out is `some` (`decides` for `yielding`), so a caller that should
+never interrupt needs `"cut_ins": "off"`. Copy a persona and change only this:
+
+```bash
+curl -s "$BENCH_API/personas/pers_..." -H "$AUTH" \
+  | jq '{name: (.name + " · interrupts often"), description, tags: (.tags + ["turn_taking:interrupts"]),
+         style: (.style + {voice_behavior: {cut_ins: "often", backchannels: "off", yielding: "holds_floor"}})}' \
+  | curl -s -X POST "$BENCH_API/benches/$BENCH_ID/personas" -H "$AUTH" \
+      -H "Content-Type: application/json" -d @- | jq '{id, name, turns: .style.voice_behavior, detail}'
+```
+
+## Caller engine
+
+`settings.actor.voice_backend` is the engine that speaks for the caller, for
+the whole bench; a trial can't choose its own. `cascade` follows
+`voice_behavior`; `gemini` and `openai` ignore it.
+
+```bash
+curl -s "$BENCH_API/benches/$BENCH_ID" -H "$AUTH" | jq '.settings.actor.voice_backend'
+```
+
+Changing `settings` replaces the whole object: a block you leave out is
+deleted, and the caller's `tools` can then be put back only by Veris staff. So
+send everything back with the one change, and compare:
+
+```bash
+curl -s "$BENCH_API/benches/$BENCH_ID" -H "$AUTH" | jq '{settings}' > settings-before.json
+jq '.settings.actor.voice_backend = "cascade"' settings-before.json \
+  | curl -s -X PATCH "$BENCH_API/benches/$BENCH_ID" -H "$AUTH" -H "Content-Type: application/json" -d @- \
+  | jq '{settings, detail}' > settings-after.json
+diff <(jq -S .settings settings-before.json) <(jq -S .settings settings-after.json)   # only voice_backend
 ```
 
 ## Noise
@@ -181,6 +231,45 @@ Each attempt also has `repeat_index`, and the attempt list accepts
 (`source: null` is clean) and `archetypes[]` per persona when there are two or
 more.
 
+### Turn labels
+
+With the `cascade` engine, each caller line (`speaker: "actor"`) in
+`transcript.jsonl` says how it was spoken:
+
+- `turn_kind`: `reply`, `cutin` or `backchannel`.
+- `yield`: `stopped` or `kept_talking`, only on a line the agent talked over
+  long enough for the caller to react.
+
+```bash
+a=att_...
+curl -s "$BENCH_API/attempts/$a/artifacts/transcript.jsonl" -H "$AUTH" | jq -s '
+  {agent_turns: map(select(.speaker == "agent")) | length}
+  + (map(select(.speaker == "actor")) | {
+      cut_ins: map(select(.turn_kind == "cutin")) | length,
+      backchannels: map(select(.turn_kind == "backchannel")) | length,
+      stopped: map(select(.yield == "stopped")) | length,
+      kept_talking: map(select(.yield == "kept_talking")) | length})'
+```
+
+No `turn_kind` on any caller line means the call ran on another engine. The
+console shows the same labels on the attempt page.
+
+Lines are not always stored in time order when both sides talk. Sort by
+`occurred_at` to read such a passage.
+
+### Failed calls
+
+A `failed` call has no grade. `failure_class: "platform"` means the bench
+broke, not the agent; the cause is in the call's `events.jsonl`:
+
+```bash
+curl -s "$BENCH_API/attempts/att_.../artifacts/events.jsonl" -H "$AUTH" \
+  | jq -c 'select(.type | test("error")) | {occurred_at, type, message: .payload.message}'
+```
+
+`POST /trials/{id}/retries` runs failed calls again. It replaces the failed
+rows and each new call costs money, so ask first.
+
 ## Downloads
 
 Each attempt lists its files in `artifact_uris`; fetch them by name:
@@ -195,7 +284,7 @@ done
 | File | What it is |
 | --- | --- |
 | `voice-recording.mp3` | The call, stereo: left is the caller, right is the agent. |
-| `transcript.jsonl` | The conversation, one turn per line. |
+| `transcript.jsonl` | The conversation, one turn per line, with turn labels on the caller's lines. |
 | `agent_trace.json` | The agent's model calls and tool calls, as the grader read them. |
 | `events.jsonl` | Timed call events (who spoke when). |
 | `ledger.jsonl` | Every request the world's services received. |

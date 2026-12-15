@@ -257,8 +257,8 @@ reads each service base URL from its `env_hint` variable.
 Two skills.
 
 `run-a-trial` turns a failed call, transcript or policy into a task on a Veris
-Bench bench, runs it against candidates under the callers, speech rates and
-background noise you choose, and brings back each call's grade, the grader's
+Bench bench, runs it against candidates under the callers (turn-taking, speech
+rate, accent) and background noise you choose, and brings back each call's grade, the grader's
 reasoning, the recording and the transcript. It builds each new task from the
 bench's closest existing task, so the task reaches real data in the bench's
 world.

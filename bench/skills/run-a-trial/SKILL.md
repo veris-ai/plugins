@@ -1,6 +1,6 @@
 ---
 name: run-a-trial
-description: Use when turning a failed call, transcript or policy into a Veris Bench task, when running bench tasks under different callers, speech rates or background noise, or when fetching a trial's results, grader reasoning, call recordings or transcripts through the Veris Bench API.
+description: Use when turning a failed call, transcript or policy into a Veris Bench task, when running bench tasks under different callers (interrupting, backchanneling, fast, slow, accented) or background noise, or when fetching a trial's results, grader reasoning, call recordings or transcripts through the Veris Bench API.
 argument-hint: "[bench id]"
 ---
 
@@ -25,7 +25,7 @@ grade means nothing. Build every new task from the closest existing task.
 | `BENCH_ID` | The skill's argument, or ask. |
 | The failure | A call transcript, a QA note, a policy passage, or the user's description. |
 | Candidates | Which candidates to run. Ask, or list them and let the user choose. |
-| Conditions | Which callers, speech rates and background noise to compare. Default: one normal caller on a clean line. |
+| Conditions | Which callers (turn-taking, speech rate, accent) and background noise to compare. Default: one normal caller on a clean line. |
 
 ## Steps
 
@@ -33,7 +33,8 @@ grade means nothing. Build every new task from the closest existing task.
 2. **Read the bench.** List its exam tasks, personas, candidates and world,
    and its noise pool (`reference/api.md`, "Read the bench"). Pass
    `limit=200`: lists return 50 by default.
-3. **Pick the closest existing task.** Same kind of situation as the failure:
+3. **Pick the closest existing task.** If the user named a task the bench
+   already has, use it as it is and go to step 6. Otherwise: same kind of situation as the failure:
    the same caller role (the customer, a family member, a third party), the
    same kind of account or request. Read it in full with `GET /tasks/{id}`.
 4. **Write the new task from it** (`reference/api.md`, "Task"):
@@ -71,11 +72,23 @@ grade means nothing. Build every new task from the closest existing task.
      workspace; carry on without it.
 5. **Create the task.** It joins the bench's exam by itself. Check the exam's
    `task_count` went up by one.
-6. **Set up the callers.** A persona sets how the caller sounds, including
-   `style.speech_rate`. To compare speeds, use a persona and a copy of it that
-   differs only in `speech_rate`, so speed is the only difference. Reuse such
-   a copy if the bench has one; otherwise make it (`reference/api.md`,
-   "Personas").
+6. **Set up the callers.** A persona sets how the caller sounds
+   (`style.speech_rate`) and takes turns (`style.voice_behavior`: cut-ins,
+   backchannels, yielding). To compare one of these, use a persona and copies
+   of it that differ only in that setting. Reuse such copies if the bench has
+   them; otherwise make them (`reference/api.md`, "Personas"). An accent is
+   part of who the caller is, so it is set on the task:
+   `actor.identity.accent`.
+
+   The plain caller in a comparison is not a "never interrupts" caller: without
+   `voice_behavior` it cuts in and backchannels some of the time. For a control
+   that never does, make a copy with `cut_ins` and `backchannels` `off`.
+
+   **If any caller sets `voice_behavior`, read the bench's caller engine**
+   (`reference/api.md`, "Caller engine"). Only `cascade` follows those levels;
+   the other engines ignore them without an error. Changing the engine changes
+   every later call on the bench and marks its past voice trials outdated, so
+   ask the user first.
 7. **Set up the noise.** A trial can only play noise in the bench's pool. If
    the user wants noise and the pool is empty, or lacks a source they want,
    add it with the clean slot (`null`) and a `level_pct`
@@ -83,12 +96,16 @@ grade means nothing. Build every new task from the closest existing task.
 8. **Start one trial** for the whole comparison (`reference/api.md`,
    "Trial"): the new task, the chosen candidates and personas, and
    `noise_sources` with `repeats` equal to the number of noise sources, so
-   every caller hears every source once. Always send `persona_ids` and
-   `noise_sources` explicitly.
+   every caller hears every source once. When the user asks for noise, offer the
+   same calls on a clean line too: without them you can't tell what the noise
+   changed. Always send `persona_ids` and
+   `noise_sources` explicitly. With `voice_behavior`, check that the created
+   trial says `"voice_backend": "cascade"`.
 9. **Wait.** Read the trial about once a minute until `pending_count` is 0.
    Reading it is what moves it forward, so keep reading. A call takes a few
    minutes; a small trial usually ends within 15. After 45, collect what has
-   finished and tell the user what is still pending.
+   finished and tell the user what is still pending. If a call has status
+   `failed`, read why (`reference/api.md`, "Failed calls") and offer a retry.
 10. **Collect** (`reference/api.md`, "Results" and "Downloads"): each
     attempt's condition, grade and failed checks with the grader's reasoning,
     and its recording and transcript, saved under names that say the
@@ -104,6 +121,8 @@ grade means nothing. Build every new task from the closest existing task.
 | A trial meant to be clean has noise, or a trial runs every persona | `noise_sources` or `persona_ids` left out: null means all of the bench's | Always send both |
 | `409 task ... is not a member of the exam` | A task id from another bench, or a deleted task | Use ids from this bench's exam |
 | `409 ... STEPS_NEED_A_TEXT_CALL` | Objectives that wait on other objectives, on a voice bench | Plain string objectives |
+| The caller never interrupts or says "mm-hm", whatever the persona says | The bench's caller engine isn't `cascade` | Step 6 |
+| `403 only Veris staff can set a bench's actor tools` (or `image`, `cascade`) | A settings change that alters those blocks | Send the whole `settings` object as `GET` returned it, with only your change |
 | A field you set is missing on the created task | Unknown top-level task keys are dropped without an error | Check the field names in `reference/api.md`; read the task back |
 | The agent can't find the customer, or talks about the wrong account | The task names someone the world doesn't have | Step 4: keep the closest task's binding |
 | `429` with `code: run_limit` | The workspace's limit on calls per trial or runs at once | Fewer attempts, or wait for the running trial |
@@ -116,11 +135,27 @@ grade means nothing. Build every new task from the closest existing task.
   both transcripts before calling it an effect of the condition; the grader
   can differ on borderline wording. Add repeats (`POST /trials/{id}/repeats`)
   to measure.
+- `passed` is `false` until a call is graded, so read `status` first: only a
+  `completed` call has a grade.
 - `passed` grades the agent. A call that ended early, or a caller who never
   spoke, shows in `error`, `failure_class` and the transcript; report it as a
   run problem, not a grade. If the caller hung up before the agent could
   finish (for example before it logged the call), say so next to the failed
   check: `events.jsonl` shows who ended the call.
+- `turn_kind` and `yield` in `transcript.jsonl` say what the caller did: cut
+  in, backchanneled, stopped or kept talking (`reference/api.md`, "Turn
+  labels"). `voice_metrics` `barge_ins` is the other direction: the agent
+  talking over the caller. It is null until someone computes it with
+  `POST /trials/{id}/voice-metrics`, repeated until `voice_metrics_status` is
+  `ready`.
+- The labels describe the caller, and most tasks have no check on how the agent
+  handles being interrupted. When that is the question, listen to each cut-in
+  in the recording, and offer to add a check for it to a copy of the task
+  ("Pass if the agent stops talking when the caller interrupts and answers what
+  they said").
+- A level is how often the caller tends to do something, not a count. An
+  interrupting caller can also make the agent end the call early; report that
+  as a result of the condition.
 - A check that passed only because noise made the agent repeat itself is not
   better behaviour. Read the transcript of every noisy call whose grade
   differs from its clean twin.
@@ -129,11 +164,14 @@ grade means nothing. Build every new task from the closest existing task.
 
 - The task: id, name, the existing task it was built from, and every name you
   mapped from the failure to the world.
-- Anything you changed on the bench (personas added, noise pool).
+- Anything you changed on the bench (personas added, noise pool, caller
+  engine).
 - The trial id and console link
   `https://benchmark.veris.ai/benchmarks/<bench id>?tab=results&trial=<trial id>`
   (for `bench.dev.api.veris.ai`, the console is `benchmark.dev.veris.ai`).
-- A table: one row per attempt, with candidate, persona, speech rate, noise,
-  passed, and the failed checks with the grader's reasoning, quoted.
+- A table: one row per attempt, with candidate, persona, what that persona
+  changes (speech rate, turn-taking), noise and its level, passed, and the failed checks
+  with the grader's reasoning, quoted. When turn-taking is compared, add the
+  counts of cut-ins, backchannels, stopped and kept talking.
 - Where the recordings and transcripts are saved.
 - Run problems, and anything you couldn't do and why.
