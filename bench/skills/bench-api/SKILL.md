@@ -63,14 +63,14 @@ JSON="Content-Type: application/json"
 | Voice | `actor.identity.gender`: `man`, `woman`, `neutral` | Task |
 | Speed | `style.speech_rate`: `very_slow`, `slow`, `fast`, `very_fast`; unset is normal | Persona |
 | Energy, mood | `style.speaking_style`, in words | Persona |
-| Interrupting the agent | `style.voice_behavior.cut_ins`: `off`, `some`, `often` | Persona |
-| Saying "mm-hm" while the agent talks | `style.voice_behavior.backchannels`: `off`, `some`, `often` | Persona |
-| Reacting when the agent talks over them | `style.voice_behavior.yielding`: `yields`, `decides`, `holds_floor` | Persona |
+| Interrupting the agent | `style.voice_behavior.cut_ins`: `off`, `medium`, `high` | Persona |
+| Saying "mm-hm" while the agent talks | `style.voice_behavior.backchannels`: `off`, `medium`, `high` | Persona |
+| Reacting when the agent talks over them | `style.voice_behavior.talks_over`: `off` stops at once, `medium` sometimes stops, `high` keeps talking | Persona |
 | Background noise | `PATCH /benches/{id}/noise`, then `noise_sources` on the trial | Bench, trial |
 
 - **Unset doesn't mean off.** Once you set one `voice_behavior` level, the ones
-  you leave out are `some` (`decides` for `yielding`). With none set, they
-  follow the persona's description: an impatient caller interrupts often. For a
+  you leave out are `medium`. With none set, they follow the persona's
+  description: an impatient caller interrupts often. For a
   caller who never interrupts, set `"cut_ins": "off"`.
 - **`voice_behavior` needs the bench's `settings.actor.voice_backend` to be
   `cascade`.** Other values ignore it without an error. See "Change bench
@@ -86,7 +86,7 @@ curl -s -X POST "$BENCH_API/benches/bench_.../personas" -H "$AUTH" -H "$JSON" -d
     "descriptor": "impatient and direct",
     "speaking_style": "Brisk, a little annoyed.",
     "speech_rate": "fast",
-    "voice_behavior": {"cut_ins": "often", "backchannels": "off", "yielding": "holds_floor"}
+    "voice_behavior": {"cut_ins": "high", "backchannels": "off", "talks_over": "high"}
   }
 }' | jq '{id, name, style, detail}'
 ```
