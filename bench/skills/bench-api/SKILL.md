@@ -20,6 +20,9 @@ curl -s $SPEC | jq '.components.schemas | keys'
 curl -s $SPEC | jq '.components.schemas.TrialCreate'
 ```
 
+A schema used for both requests and responses is split in two, so a task's
+request fields are in `"TaskCreate-Input"`.
+
 ## Setup
 
 `VERIS_API_KEY` is an environment variable that starts with `vbk_`. A person
@@ -56,8 +59,8 @@ curl -s -X POST "$BENCH_API/benches" -H "$AUTH" -H "$JSON" \
 
 - The tasks, personas, candidates, world and settings come over, all with new
   ids. Trials and the description don't.
-- The candidates' environment variables and secrets come over only when the
-  copy stays in the same organization.
+- Provider keys and other secrets stored for the candidates, and uploaded
+  documents, come over only when the copy stays in the same organization.
 
 ## What is what
 
@@ -83,6 +86,8 @@ curl -s -X POST "$BENCH_API/benches" -H "$AUTH" -H "$JSON" \
 | Reacting when the agent talks over them | `style.voice_behavior.talks_over`: `off` stops at once, `medium` sometimes stops, `high` keeps talking | Persona |
 | Background noise | `PATCH /benches/{id}/noise`, then `noise_sources` on the trial | Bench, trial |
 
+- For `cut_ins` and `backchannels`, `medium` is often and `high` is very often,
+  at most once while the agent speaks.
 - **Unset doesn't mean off.** Once you set one `voice_behavior` level, the ones
   you leave out are `medium`. With none set, they follow the persona's
   description: an impatient caller interrupts often. For a
@@ -105,6 +110,12 @@ curl -s -X POST "$BENCH_API/benches/bench_.../personas" -H "$AUTH" -H "$JSON" -d
   }
 }' | jq '{id, name, style, detail}'
 ```
+
+Optional `style` fields shape the wording: `lexicon` (phrases they use),
+`avoid`, `structures`, `mechanics`, and `transformations`, a list of
+`{"generic": "...", "styled": "..."}` examples. The caller may use these phrases
+in any line, also when cutting in, so leave out ones like "go ahead" for a
+caller who should interrupt.
 
 `PATCH /personas/{id}` changes one. It replaces `style` as a whole, so send
 all of it.
@@ -181,7 +192,6 @@ done
 
 curl -s -X POST "$BENCH_API/benches/bench_.../trials" -H "$AUTH" -H "$JSON" -d '{
   "name": "Impatient caller, clean and cafe",
-  "kind": "smoke",
   "candidate_ids": ["cand_..."],
   "task_ids": ["task_..."],
   "persona_ids": ["pers_..."],
@@ -202,10 +212,14 @@ curl -s -X POST "$BENCH_API/benches/bench_.../trials" -H "$AUTH" -H "$JSON" -d '
   the API picks the pairs. To choose the pairs yourself, start one trial per
   pair.
 - `parallel` is how many calls run at once, 1 to 100.
+- `"kind": "smoke"` marks a quick check that things work. It runs one repeat
+  unless you set `repeats`, and its results leave out the comparison between
+  agents.
 
-Read the trial until `pending_count` is 0, about once a minute. Keep reading it
-while you wait: a read is what moves it forward. A small voice trial usually
-takes 5 to 15 minutes.
+Read the trial about once a minute until `status` is `completed` or `failed`.
+Keep reading it while you wait: a read is what moves it forward. A
+`pending_count` of 0 isn't the end, because the last calls may still be being
+graded. A small voice trial usually takes 5 to 20 minutes, much of it setup.
 
 ```bash
 curl -s "$BENCH_API/trials/trial_..." -H "$AUTH" | jq '{status, attempt_count, pending_count, failed_count, detail}'
@@ -214,10 +228,18 @@ curl -s "$BENCH_API/trials/trial_..." -H "$AUTH" | jq '{status, attempt_count, p
 In the console:
 `https://benchmark.veris.ai/benchmarks/<bench id>?tab=results&trial=<trial id>`.
 
-To add to a trial later: `POST /trials/{id}/candidates`, `/personas` or
-`/repeats`.
+To compare another agent under the same conditions, add it to the same trial.
+Only its own calls run:
 
-To run failed calls again, after `pending_count` is 0 (`{}` is all of them;
+```bash
+curl -s -X POST "$BENCH_API/trials/trial_.../candidates" -H "$AUTH" -H "$JSON" \
+  -d '{"candidate_ids": ["cand_..."]}' | jq '{status, attempt_count, pending_count, detail}'
+```
+
+`/personas` with `{"persona_ids": ["pers_..."]}` adds callers, and `/repeats`
+with `{"add": 2}` runs everything in the trial two more times.
+
+To run failed calls again once the trial is completed (`{}` is all of them;
 name some with `{"attempt_ids": ["att_..."]}`):
 
 ```bash
@@ -319,9 +341,13 @@ jq -c --slurpfile r results.json '[$r[0].voice[].turn_taking_by_persona | keys[]
   in `/trials/{id}/attempts`: each event has `at_s`, its second in the
   recording. `unclear_sounds` there are short sounds without words, counted in
   no column.
-- Before you call an interruption badly handled, read what the caller said at
-  that second in the transcript. "Okay, go on" counts as a caller cut-in, and
-  the agent is right to keep talking.
+- **`kept_talking` isn't always a fault.** "Okay, go on" counts as a caller
+  cut-in, and the agent is right to keep talking. Read what the caller said at
+  that second (see "Get recordings and transcripts") before you judge an agent
+  by this figure or name its worst moment.
+- There is no row for an agent over all its callers. Add up the counts. For the
+  medians, don't average the rows: take the median of every `replies[].delay_s`
+  and `persona_cut_ins[].went_on_s` in the calls.
 
 ## Get recordings and transcripts
 
@@ -336,13 +362,29 @@ done
 | File | What it is |
 | --- | --- |
 | `voice-recording.mp3` | The call in stereo: caller on the left, agent on the right. |
-| `transcript.jsonl` | One line per turn. `speaker` is `actor` (the caller) or `agent`. |
-| `agent_trace.json` | The agent's model calls and tool calls. |
-| `voice-recording-timeline.json` | Which clock time each point of the recording is, to find a transcript line in it. |
+| `transcript.jsonl` | One line per turn. `speaker` is `actor` (the caller) or `agent`, and `content` is what they said. |
+| `agent_trace.json` | What the agent worked from and did: `system_prompt`, and `turns[].tool_calls[]` with `name` and `arguments`. |
+| `voice-recording-timeline.json` | The clock time at which the recording starts. |
+
+The transcript with each line's second in the recording, the same clock as
+`at_s` in `voice_metrics.turn_taking`:
+
+```bash
+for f in transcript.jsonl voice-recording-timeline.json; do curl -s --fail-with-body "$BENCH_API/attempts/$a/artifacts/$f" -H "$AUTH" -o "${a}_$f"; done
+jq -r --slurpfile t "${a}_voice-recording-timeline.json" '
+  def clock: capture("(?<s>[^.+Z]+)(?<f>\\.[0-9]+)?") | (.s + "Z" | fromdateiso8601) + ((.f // "0") | tonumber);
+  ($t[0].breakpoints[0].wall | clock) as $start
+  | [(((.occurred_at | clock) - $start) * 10 | round / 10), .speaker, (.turn_kind // "-"), .content] | @tsv' \
+  "${a}_transcript.jsonl" | sort -n
+```
+
+To let someone listen to one call, link to it in the console:
+`https://benchmark.veris.ai/benchmarks/<bench id>?tab=attempts&trial=<trial id>&attempt=<attempt id>`.
 
 In `transcript.jsonl`:
 
-- Sort by `occurred_at` where the two talk over each other.
+- Lines aren't always in the order they were spoken. Sort by `occurred_at`, as
+  above.
 - When the bench runs `cascade`, the caller's lines say how they were spoken:
   `turn_kind` is `reply`, `cutin` or `backchannel`, and `yield` is `stopped` or
   `kept_talking` when the agent talked over them.
