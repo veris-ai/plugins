@@ -227,9 +227,8 @@ curl -s "$BENCH_API/trials/trial_.../attempts?limit=200" -H "$AUTH" | jq '.total
 
 ## Compare how agents take turns
 
-How fast each agent replies and how often it talks over the caller, for a
-finished voice trial. `/results` has these per agent, under `voice`. For a table
-per agent and caller, build it from the calls.
+How fast each agent replies, how often it talks over the caller and how fast it
+stops when interrupted, per agent and caller, for a finished voice trial.
 
 The figures aren't calculated until someone asks. Check first, because a POST on
 a trial that is already `ready` starts over:
@@ -246,51 +245,57 @@ done
 ```
 
 After adding calls to a trial or retrying some, POST to
-`/voice-metrics?only_missing=true` until `voice_metrics_pending` is 0.
+`/voice-metrics?only_missing=true` until `voice_metrics_pending` is 0. A 409
+there means the older calls were measured by earlier rules: run the loop above.
 
 ```bash
 B=bench_...
-for kind in candidates personas; do
-  curl -s "$BENCH_API/benches/$B/$kind?limit=200" -H "$AUTH" \
-    | jq '.items | map({key: .id, value: .name}) | from_entries' > $kind.json
-done
-curl -s "$BENCH_API/trials/$T/attempts?limit=200" -H "$AUTH" > attempts.json   # more than 200 calls: page with offset
-jq -r --slurpfile agents candidates.json --slurpfile callers personas.json '
-  def median: sort | if length == 0 then null
-    else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 * 100 | round / 100 end;
-  def total: map(numbers) | add;
-  ["agent", "caller", "calls", "median_reply_s", "talked_over", "caller_lines"],
-  ([.items[] | select(.status == "completed" and .voice_metrics)]
-   | group_by([.candidate_id, .persona_id])[]
-   | [$agents[0][.[0].candidate_id], $callers[0][.[0].persona_id], length,
-      ([.[].voice_metrics.latencies_s[]] | median),
-      (map(.voice_metrics.barge_ins) | total),
-      (map(.voice_metrics.persona_utterances) | total)]) | @tsv' attempts.json
+curl -s "$BENCH_API/benches/$B/personas?limit=200" -H "$AUTH" > personas.json
+curl -s "$BENCH_API/trials/$T/results" -H "$AUTH" > results.json
+jq -r --slurpfile p personas.json '
+  def secs: if . then . * 100 | round / 100 else . end;
+  ($p[0].items | map({key: .id, value: .name}) | from_entries) as $callers
+  | ["agent", "caller", "calls", "caller_lines", "reply_s", "cut_ins", "late_answers", "mm_hm",
+     "caller_cut_ins", "kept_talking", "kept_talking_s", "unanswered"],
+    (.voice[] | .name as $agent | .turn_taking_by_persona | to_entries[] | .value as $v
+     | [$agent, ($callers[.key] // .key), $v.attempts, $v.persona_turns, ($v.reply_delay.median_s | secs), $v.cut_ins,
+        $v.late_answers, $v.backchannels, $v.persona_cut_ins.n, $v.persona_cut_ins.went_on,
+        ($v.persona_cut_ins.went_on_median_s | secs), $v.unanswered])
+  | map(. // "-") | @tsv' results.json
 
-# what each caller was set to do
-curl -s "$BENCH_API/benches/$B/personas?limit=200" -H "$AUTH" \
-  | jq -c '.items[] | {name, speech_rate: .style.speech_rate, voice_behavior: .style.voice_behavior}'
+# what each of those callers was set to do
+jq -c --slurpfile r results.json '[$r[0].voice[].turn_taking_by_persona | keys[]] as $ran
+  | .items[] | select(.id | IN($ran[]))
+  | {name, speech_rate: .style.speech_rate, voice_behavior: .style.voice_behavior}' personas.json
 ```
 
-| In `voice_metrics` | What it is |
-| --- | --- |
-| `latencies_s` | Seconds from the end of a caller's line to the agent's next sound, one per reply. An opening "hang on" stops the clock. |
-| `barge_ins` | Times the agent started while the caller was talking. A short "okay" counts too. |
-| `persona_utterances` | Lines the caller said, "mm-hm" included. |
+| Column | In `turn_taking_by_persona` | What it is |
+| --- | --- | --- |
+| `reply_s` | `reply_delay.median_s` | Median seconds from the end of a caller's line to the agent's next sound. An opening "mm-hm" or "hang on" stops the clock. |
+| `cut_ins` | `cut_ins` | Times the agent started talking over the caller. |
+| `late_answers` | `late_answers` | How many of `cut_ins` were most likely a slow reply to the caller's line before, not an interruption. |
+| `mm_hm` | `backchannels` | The agent's short "mm-hm" or "okay" during a caller's line. Not counted as cut-ins. |
+| `caller_cut_ins` | `persona_cut_ins.n` | Times the caller cut in on the agent. |
+| `kept_talking` | `persona_cut_ins.went_on` | How many of `caller_cut_ins` the agent talked on through, however briefly. |
+| `kept_talking_s` | `persona_cut_ins.went_on_median_s` | For those, the median seconds the caller still heard the agent. |
+| `unanswered` | `unanswered` | Times the caller had to speak again because the agent said nothing. |
 
-- `null` means not measured, not zero.
-- Report the median reply time, not `latency_max_s`. The clock also starts at a
-  caller's "mm-hm", so a long one can be time the agent spent talking.
+- They are measured on the call recording, so they mean the same for any agent.
+- Only graded calls count. `-` means there was nothing to measure, not zero.
+- A caller missing from the table had no measured call: the calls were made
+  before these figures existed, or constant background sound on the agent's side
+  hides when it speaks. Run the trial again for the first.
 - Callers compare fairly only when they ran the same tasks, which the default
   casting does. With `"casting": "split"` each caller had a different task, so a
   difference can come from the task.
-- One call per cell is a hint, not a finding. Use `repeats` of 3 or more, and
-  show the number of calls next to the figures.
+- One call has few cut-ins. Use `repeats` of 3 or more, and show the number of
+  calls next to the figures.
 - A setting allows a behavior; it doesn't force it in every call. Before you
-  blame a caller's interruptions, count the `cutin` lines in the transcripts.
-- To see whether a talk-over was an "mm-hm" or a real interruption, read the
-  agent's lines with `talked_over_ms`, or listen to the call: see "Get
-  recordings and transcripts".
+  compare how agents handle interruptions, check that `caller_cut_ins` isn't 0.
+- For the moments behind a figure, read `voice_metrics.turn_taking` on the call
+  in `/trials/{id}/attempts`: each event has `at_s`, its second in the
+  recording. `unclear_sounds` there are short sounds without words, counted in
+  no column.
 
 ## Get recordings and transcripts
 
