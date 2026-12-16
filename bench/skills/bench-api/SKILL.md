@@ -41,8 +41,23 @@ JSON="Content-Type: application/json"
   the rest, pass `limit=200` and `offset`.
 - An unknown field in a request is a 422.
 - Reading needs read access to the bench; creating or changing anything needs
-  write (`access` on `GET /benches/{id}`). You can copy a bench you can read:
-  `POST /benches` with `{"name": "...", "source": {"type": "fork", "bench_id": "bench_..."}}`.
+  write (`access` on `GET /benches/{id}`).
+
+## Copy a bench
+
+You can copy any bench you can read, and change the copy without touching the
+original:
+
+```bash
+curl -s -X POST "$BENCH_API/benches" -H "$AUTH" -H "$JSON" \
+  -d '{"name": "My copy", "source": {"type": "fork", "bench_id": "bench_..."}}' \
+  | jq '{id, name, counts, detail}'
+```
+
+- The tasks, personas, candidates, world and settings come over, all with new
+  ids. Trials and the description don't.
+- The candidates' environment variables and secrets come over only when the
+  copy stays in the same organization.
 
 ## What is what
 
@@ -61,7 +76,7 @@ JSON="Content-Type: application/json"
 | --- | --- | --- |
 | Accent | `actor.identity.accent`, in words: `"Indian English"` | Task |
 | Voice | `actor.identity.gender`: `man`, `woman`, `neutral` | Task |
-| Speed | `style.speech_rate`: `very_slow`, `slow`, `fast`, `very_fast`; unset is normal | Persona |
+| Speed | `style.speech_rate`: `very_slow`, `slow`, `fast`, `very_fast`; unset is normal, and a read leaves it out | Persona |
 | Energy, mood | `style.speaking_style`, in words | Persona |
 | Interrupting the agent | `style.voice_behavior.cut_ins`: `off`, `medium`, `high` | Persona |
 | Saying "mm-hm" while the agent talks | `style.voice_behavior.backchannels`: `off`, `medium`, `high` | Persona |
@@ -186,6 +201,7 @@ curl -s -X POST "$BENCH_API/benches/bench_.../trials" -H "$AUTH" -H "$JSON" -d '
 - `"casting": "split"` gives each task one persona instead of all of them, but
   the API picks the pairs. To choose the pairs yourself, start one trial per
   pair.
+- `parallel` is how many calls run at once, 1 to 100.
 
 Read the trial until `pending_count` is 0, about once a minute. Keep reading it
 while you wait: a read is what moves it forward. A small voice trial usually
@@ -199,7 +215,14 @@ In the console:
 `https://benchmark.veris.ai/benchmarks/<bench id>?tab=results&trial=<trial id>`.
 
 To add to a trial later: `POST /trials/{id}/candidates`, `/personas` or
-`/repeats`. `POST /trials/{id}/retries` runs its failed calls again.
+`/repeats`.
+
+To run failed calls again, after `pending_count` is 0 (`{}` is all of them;
+name some with `{"attempt_ids": ["att_..."]}`):
+
+```bash
+curl -s -X POST "$BENCH_API/trials/trial_.../retries" -H "$AUTH" -H "$JSON" -d '{}' | jq '{status, pending_count, failed_count, detail}'
+```
 
 ## Get results
 
@@ -296,6 +319,9 @@ jq -c --slurpfile r results.json '[$r[0].voice[].turn_taking_by_persona | keys[]
   in `/trials/{id}/attempts`: each event has `at_s`, its second in the
   recording. `unclear_sounds` there are short sounds without words, counted in
   no column.
+- Before you call an interruption badly handled, read what the caller said at
+  that second in the transcript. "Okay, go on" counts as a caller cut-in, and
+  the agent is right to keep talking.
 
 ## Get recordings and transcripts
 
