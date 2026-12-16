@@ -43,13 +43,14 @@ JSON="Content-Type: application/json"
 - Lists return `items` and `total`, 50 items by default and 200 at most. For
   the rest, pass `limit=200` and `offset`.
 - An unknown field in a request is a 422.
-- Reading needs read access to the bench; creating or changing anything needs
-  write (`access` on `GET /benches/{id}`).
+- `access` on `GET /benches/{id}` is `read` or `write`. Changing a bench or
+  creating anything in it needs `write`.
 
 ## Copy a bench
 
-You can copy any bench you can read, and change the copy without touching the
-original:
+You can copy a bench you have `write` access to, or a template (its
+`organization_id` is `null`). A bench another organization shared with you
+read-only can't be copied. Changes to the copy don't touch the original:
 
 ```bash
 curl -s -X POST "$BENCH_API/benches" -H "$AUTH" -H "$JSON" \
@@ -58,7 +59,8 @@ curl -s -X POST "$BENCH_API/benches" -H "$AUTH" -H "$JSON" \
 ```
 
 - The tasks, personas, candidates, world and settings come over, all with new
-  ids. Trials and the description don't.
+  ids. Trials and the description don't; you can send a new `description` in
+  the same request.
 - Provider keys and other secrets stored for the candidates, and uploaded
   documents, come over only when the copy stays in the same organization.
 
@@ -200,7 +202,8 @@ curl -s -X POST "$BENCH_API/benches/bench_.../trials" -H "$AUTH" -H "$JSON" -d '
 }' | jq '{id, status, attempt_count, voice_backend, noise: .audio_effects.noise, detail}'
 ```
 
-- Calls = candidates × tasks × personas × `repeats`. Every call costs money.
+- Calls = candidates × tasks × personas × `repeats`. Count personas as 1 when
+  there are none, or with `"casting": "split"`. Every call costs money.
 - **Leaving a list out runs all of it.** Without `persona_ids` the trial runs
   every persona on the bench, without `task_ids` every task, without
   `noise_sources` every sound in the bench's noise. `[]` means none, for
