@@ -81,7 +81,7 @@ JSON="Content-Type: application/json"
 ```bash
 curl -s -X POST "$BENCH_API/benches/bench_.../personas" -H "$AUTH" -H "$JSON" -d '{
   "name": "Impatient",
-  "description": "In a hurry. Wants a straight answer and cuts off long explanations.",
+  "description": "In a hurry. Wants a straight answer.",
   "style": {
     "descriptor": "impatient and direct",
     "speaking_style": "Brisk, a little annoyed.",
