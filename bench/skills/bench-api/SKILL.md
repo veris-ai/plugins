@@ -1,6 +1,6 @@
 ---
 name: bench-api
-description: Use when working with Veris Bench through its API, for example to create or change a persona or task, set a voice caller's accent, speed, interruptions, backchannels or background noise, run a trial, or get a trial's results, grader reasoning, call recordings and transcripts.
+description: Use when working with Veris Bench through its API, for example to create or change a persona or task, set a voice caller's accent, speed, interruptions, backchannels or background noise, run a trial, or get a trial's results, grader reasoning, reply times, talk-over counts, call recordings and transcripts.
 argument-hint: "[what you want to do]"
 ---
 
@@ -225,6 +225,73 @@ curl -s "$BENCH_API/trials/trial_.../attempts?limit=200" -H "$AUTH" | jq '.total
 - A `failed` call couldn't finish. `failure_class` says whose side it was:
   `platform` is Veris, `candidate` is the agent.
 
+## Compare how agents take turns
+
+How fast each agent replies and how often it talks over the caller, for a
+finished voice trial. `/results` has these per agent, under `voice`. For a table
+per agent and caller, build it from the calls.
+
+The figures aren't calculated until someone asks. Check first, because a POST on
+a trial that is already `ready` starts over:
+
+```bash
+T=trial_...
+curl -s "$BENCH_API/trials/$T" -H "$AUTH" | jq '{bench_id, status, pending_count, casting, repeats, voice_metrics_status}'
+
+# only if voice_metrics_status isn't "ready": each POST does a part, so repeat it
+while r=$(curl -s -X POST "$BENCH_API/trials/$T/voice-metrics" -H "$AUTH"); do
+  printf '%s' "$r" | jq -c '{voice_metrics_status, voice_metrics_pending, voice_metrics_error, detail}'
+  [ "$(printf '%s' "$r" | jq -r .voice_metrics_status)" = computing ] || break
+done
+```
+
+After adding calls to a trial or retrying some, POST to
+`/voice-metrics?only_missing=true` until `voice_metrics_pending` is 0.
+
+```bash
+B=bench_...
+for kind in candidates personas; do
+  curl -s "$BENCH_API/benches/$B/$kind?limit=200" -H "$AUTH" \
+    | jq '.items | map({key: .id, value: .name}) | from_entries' > $kind.json
+done
+curl -s "$BENCH_API/trials/$T/attempts?limit=200" -H "$AUTH" > attempts.json   # more than 200 calls: page with offset
+jq -r --slurpfile agents candidates.json --slurpfile callers personas.json '
+  def median: sort | if length == 0 then null
+    else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 * 100 | round / 100 end;
+  def total: map(numbers) | add;
+  ["agent", "caller", "calls", "median_reply_s", "talked_over", "caller_lines"],
+  ([.items[] | select(.status == "completed" and .voice_metrics)]
+   | group_by([.candidate_id, .persona_id])[]
+   | [$agents[0][.[0].candidate_id], $callers[0][.[0].persona_id], length,
+      ([.[].voice_metrics.latencies_s[]] | median),
+      (map(.voice_metrics.barge_ins) | total),
+      (map(.voice_metrics.persona_utterances) | total)]) | @tsv' attempts.json
+
+# what each caller was set to do
+curl -s "$BENCH_API/benches/$B/personas?limit=200" -H "$AUTH" \
+  | jq -c '.items[] | {name, speech_rate: .style.speech_rate, voice_behavior: .style.voice_behavior}'
+```
+
+| In `voice_metrics` | What it is |
+| --- | --- |
+| `latencies_s` | Seconds from the end of a caller's line to the agent's next sound, one per reply. An opening "hang on" stops the clock. |
+| `barge_ins` | Times the agent started while the caller was talking. A short "okay" counts too. |
+| `persona_utterances` | Lines the caller said, "mm-hm" included. |
+
+- `null` means not measured, not zero.
+- Report the median reply time, not `latency_max_s`. The clock also starts at a
+  caller's "mm-hm", so a long one can be time the agent spent talking.
+- Callers compare fairly only when they ran the same tasks, which the default
+  casting does. With `"casting": "split"` each caller had a different task, so a
+  difference can come from the task.
+- One call per cell is a hint, not a finding. Use `repeats` of 3 or more, and
+  show the number of calls next to the figures.
+- A setting allows a behavior; it doesn't force it in every call. Before you
+  blame a caller's interruptions, count the `cutin` lines in the transcripts.
+- To see whether a talk-over was an "mm-hm" or a real interruption, read the
+  agent's lines with `talked_over_ms`, or listen to the call: see "Get
+  recordings and transcripts".
+
 ## Get recordings and transcripts
 
 ```bash
@@ -240,6 +307,7 @@ done
 | `voice-recording.mp3` | The call in stereo: caller on the left, agent on the right. |
 | `transcript.jsonl` | One line per turn. `speaker` is `actor` (the caller) or `agent`. |
 | `agent_trace.json` | The agent's model calls and tool calls. |
+| `voice-recording-timeline.json` | Which clock time each point of the recording is, to find a transcript line in it. |
 
 In `transcript.jsonl`:
 
@@ -247,7 +315,10 @@ In `transcript.jsonl`:
 - When the bench runs `cascade`, the caller's lines say how they were spoken:
   `turn_kind` is `reply`, `cutin` or `backchannel`, and `yield` is `stopped` or
   `kept_talking` when the agent talked over them.
-- `interrupted` is `true` on an agent line the caller cut off.
+- `interrupted` is `true` on an agent line that overlapped the caller, whichever
+  of them started first. `talked_over_ms` lists the overlapping parts of that
+  line; one that starts at 0 means the agent started while the caller was
+  talking.
 - It can miss words, mostly where the two overlap. The recording is the full
   call. `agent_trace.json` has the agent's full text, which can include words
   it never got to say.
