@@ -258,8 +258,9 @@ Two skills.
 
 `bench-api` teaches a coding agent the Veris Bench API: create personas and
 tasks, set a voice caller's accent, speed and turn-taking, add background noise,
-run trials, and get results, recordings and transcripts. Ask for any one of
-these; there is no set order.
+run trials, get results, recordings and transcripts, and compare how fast agents
+reply and how often they talk over the caller. Ask for any one of these; there is
+no set order.
 
 `add-your-agent` takes the agent in the current repository to a
 **Your image** candidate on a Veris Bench bench: it adds a small server the
@@ -318,7 +319,8 @@ What `add-your-agent` does, step by step, is the
 ### Versions
 
 0.2.0 — `bench-api`: how to use the bench API, one section per job: personas,
-tasks, voice settings, background noise, trials, results and recordings.
+tasks, voice settings, background noise, trials, results, turn-taking figures and
+recordings.
 
 0.1.0 — `add-your-agent`: http or ws server around the agent (Python and Node
 patterns), twin addresses from `VERIS_DS_SERVICE_URLS`, a `linux/amd64` image
