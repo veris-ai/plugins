@@ -1,7 +1,7 @@
 interface:
-  display_name: "Run a trial on Veris Bench"
-  short_description: "Turn a failed call into a task, run it under chosen callers, turn-taking, speeds and noise, and bring back grades, recordings and transcripts."
-  default_prompt: "$run-a-trial"
+  display_name: "Veris Bench API"
+  short_description: "Use the Veris Bench API: personas, tasks, voice settings, noise, trials, results, recordings and transcripts."
+  default_prompt: "$bench-api"
 policy:
   allow_implicit_invocation: true
 dependencies:

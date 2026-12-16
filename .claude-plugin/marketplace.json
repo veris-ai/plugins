@@ -20,7 +20,7 @@
     {
       "name": "bench",
       "source": "./bench",
-      "description": "Test agents on Veris Bench. run-a-trial: turn a failed call into a task, run it under chosen callers, speech rates and background noise, and bring back grades, recordings and transcripts. add-your-agent: wire your own agent, build and push its image, register it, and prove it with a smoke trial.",
+      "description": "Test agents on Veris Bench. bench-api: use the bench API to create personas and tasks, set how voice callers sound and take turns, run trials, and get results, recordings and transcripts. add-your-agent: wire your own agent, build and push its image, register it, and prove it with a smoke trial.",
       "version": "0.2.0",
       "category": "testing",
       "tags": [
