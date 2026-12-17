@@ -254,7 +254,15 @@ reads each service base URL from its `env_hint` variable.
 
 ## bench
 
-One skill, `add-your-agent`. It takes the agent in the current repository to a
+Two skills.
+
+`bench-api` teaches a coding agent the Veris Bench API: create personas and
+tasks, set a voice caller's accent, speed and turn-taking, add background noise,
+run trials, get results, recordings and transcripts, and compare how fast agents
+reply and how often they talk over the caller. Ask for any one of these; there is
+no set order.
+
+`add-your-agent` takes the agent in the current repository to a
 **Your image** candidate on a Veris Bench bench: it adds a small server the
 bench's simulated user talks to, points the agent at the bench's twins, writes
 the Dockerfile, builds and pushes the image, registers the candidate, and runs
@@ -279,6 +287,12 @@ Then, in the agent's repository:
 /bench:add-your-agent bench_...
 ```
 
+or, from anywhere, ask for what you want:
+
+```
+/bench:bench-api create an impatient caller on bench_... and run task_... with them
+```
+
 Codex:
 
 ```
@@ -286,20 +300,27 @@ codex plugin marketplace add veris-ai/plugins
 codex plugin add bench@veris
 ```
 
-and `$bench:add-your-agent`. The skill runs Docker and calls the Veris Bench
-API, and Codex's default sandbox allows neither: start Codex with
+and `$bench:add-your-agent` or `$bench:bench-api`. `add-your-agent` runs Docker
+and both call the Veris Bench API, and Codex's default sandbox allows neither: start Codex with
 `codex -s danger-full-access`, or approve `docker`, `curl` and `jq` when it asks.
 
 Any other agent, through the `skills` CLI:
 
 ```
 npx skills add veris-ai/plugins --skill add-your-agent
+npx skills add veris-ai/plugins --skill bench-api
 ```
 
-What the skill does, step by step, is the
+`bench-api` needs only `curl`, `jq` and the API key.
+
+What `add-your-agent` does, step by step, is the
 [Add your agent](https://docs.veris.ai/add-your-agent) page.
 
 ### Versions
+
+0.2.0 — `bench-api`: how to use the bench API, one section per job: personas,
+tasks, voice settings, background noise, trials, results, turn-taking figures and
+recordings.
 
 0.1.0 — `add-your-agent`: http or ws server around the agent (Python and Node
 patterns), twin addresses from `VERIS_DS_SERVICE_URLS`, a `linux/amd64` image

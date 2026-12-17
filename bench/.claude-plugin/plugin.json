@@ -1,8 +1,8 @@
 {
   "name": "bench",
   "displayName": "Veris Bench",
-  "version": "0.1.0",
-  "description": "Put your own agent on a Veris Bench bench as a Your image candidate. One command: add-your-agent (wire the agent, build and push its image, register it, and prove it with a smoke trial).",
+  "version": "0.2.0",
+  "description": "Test agents on Veris Bench. bench-api: use the bench API to create personas and tasks, set how voice callers sound and take turns, run trials, and get results, recordings and transcripts. add-your-agent: wire your own agent, build and push its image, register it, and prove it with a smoke trial.",
   "author": {
     "name": "Veris",
     "url": "https://veris.ai"
